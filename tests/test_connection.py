@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from bleak.exc import BleakDeviceNotFoundError, BleakError
+from bleak_retry_connector import BleakNotFoundError
 
 from aioacaia.const import DEFAULT_CHAR_ID, NOTIFY_CHAR_ID, OLD_STYLE_CHAR_ID
 from aioacaia.encoder import Command
@@ -88,7 +89,7 @@ async def test_connect_address_not_found(
 
     with (
         patch("aioacaia.scale.BleakScanner", return_value=scanner),
-        pytest.raises(AcaiaDeviceNotFound),
+        pytest.raises(AcaiaDeviceNotFound, match="AA:BB:CC:DD:EE:FF not found"),
     ):
         await scale.connect()
 
@@ -97,12 +98,17 @@ async def test_connect_address_not_found(
 
 
 @pytest.mark.parametrize(
-    ("error", "expected"),
+    ("error", "expected", "message"),
     [
-        (BleakDeviceNotFoundError(DEVICE.address), AcaiaDeviceNotFound),
-        (BleakError(), AcaiaError),
-        (TimeoutError(), AcaiaError),
-        (ValueError(), AcaiaError),
+        (
+            BleakDeviceNotFoundError(DEVICE.address),
+            AcaiaDeviceNotFound,
+            "AA:BB:CC:DD:EE:FF not found",
+        ),
+        (BleakNotFoundError(), AcaiaDeviceNotFound, "AA:BB:CC:DD:EE:FF not found"),
+        (BleakError(), AcaiaError, "Error during connecting"),
+        (TimeoutError(), AcaiaError, "Timeout during connecting"),
+        (ValueError(), AcaiaError, "Unknown error during connecting"),
     ],
 )
 async def test_connect_fails(
@@ -110,11 +116,12 @@ async def test_connect_fails(
     establish_connection: AsyncMock,
     error: Exception,
     expected: type[Exception],
+    message: str,
 ) -> None:
     """Errors while connecting are translated."""
     establish_connection.side_effect = error
 
-    with pytest.raises(expected):
+    with pytest.raises(expected, match=message):
         await scale.connect()
 
     assert not scale.connected

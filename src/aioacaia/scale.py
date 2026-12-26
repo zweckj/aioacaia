@@ -13,7 +13,11 @@ from bleak import BleakClient, BleakScanner
 from bleak.backends.characteristic import BleakGATTCharacteristic
 from bleak.backends.device import BLEDevice
 from bleak.exc import BleakDeviceNotFoundError, BleakError
-from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
+from bleak_retry_connector import (
+    BleakClientWithServiceCache,
+    BleakNotFoundError,
+    establish_connection,
+)
 
 from .const import (
     DEFAULT_CHAR_ID,
@@ -204,6 +208,12 @@ class AcaiaScale:
         if notify and self._notify_callback:
             self._notify_callback()
 
+    def _device_not_found(self) -> AcaiaDeviceNotFound:
+        """Return the error for a scale that can't be found."""
+        return AcaiaDeviceNotFound(
+            self.mac, f"Device with address {self.mac} not found"
+        )
+
     async def _write_msg(self, char_id: str, payload: bytes) -> None:
         """wrapper for writing to the device."""
         if self._client is None:
@@ -212,7 +222,7 @@ class AcaiaScale:
             await self._client.write_gatt_char(char_id, payload)
         except BleakDeviceNotFoundError as ex:
             self.connected = False
-            raise AcaiaDeviceNotFound("Device not found") from ex
+            raise self._device_not_found() from ex
         except BleakError as ex:
             self.connected = False
             raise AcaiaError("Error writing to device") from ex
@@ -313,9 +323,7 @@ class AcaiaScale:
                 self.address_or_ble_device
             )
             if not device:
-                raise AcaiaDeviceNotFound(
-                    f"Device with address {self.address_or_ble_device} not found"
-                )
+                raise self._device_not_found()
             self.address_or_ble_device = device
 
         try:
@@ -326,8 +334,8 @@ class AcaiaScale:
                 max_attempts=3,
                 disconnected_callback=self.device_disconnected_handler,
             )
-        except BleakDeviceNotFoundError as ex:
-            raise AcaiaDeviceNotFound("Device not found") from ex
+        except (BleakDeviceNotFoundError, BleakNotFoundError) as ex:
+            raise self._device_not_found() from ex
         except BleakError as ex:
             msg = "Error during connecting to device"
             _LOGGER.debug("%s: %s", msg, ex)
@@ -357,7 +365,7 @@ class AcaiaScale:
                     self._default_char_id, Command.NOTIFICATION_REQUEST
                 )
             except BleakDeviceNotFoundError as ex:
-                raise AcaiaDeviceNotFound("Device not found") from ex
+                raise self._device_not_found() from ex
             except AcaiaError:
                 raise
             except BleakError as ex:

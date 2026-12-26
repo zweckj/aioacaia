@@ -42,4 +42,18 @@ jobs:
         run: uv run --locked --extra dev mypy src tests run.py test.py
 
       - name: Test
-        run: uv run --locked --extra dev pytest -q
+        run: >
+          uv run --locked --extra dev pytest -q
+          --cov=aioacaia --cov-branch
+          --cov-report=term-missing --cov-report=xml
+
+      - name: Upload coverage to Codecov
+        if: matrix.python-version == '3.12'
+        uses: codecov/codecov-action@v7
+        with:
+          files: ./coverage.xml
+          # an outage at Codecov must not block a pull request
+          fail_ci_if_error: false
+          # required for a global upload token
+          slug: ${{ github.repository }}
+          token: ${{ secrets.CODECOV_TOKEN }}

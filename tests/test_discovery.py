@@ -136,3 +136,11 @@ async def test_is_new_scale_connection_error(
     with pytest.raises(expected) as exc_info:
         await is_new_scale(DEVICE)
     assert exc_info.type is expected
+
+
+async def test_is_new_scale_not_found_message(establish_connection: AsyncMock) -> None:
+    """The error for a missing scale contains its address."""
+    establish_connection.side_effect = BleakNotFoundError
+
+    with pytest.raises(AcaiaDeviceNotFound, match=f"{DEVICE.address} not found"):
+        await is_new_scale(DEVICE)
