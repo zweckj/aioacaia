@@ -46,6 +46,36 @@ async def test_button_while_running(
     assert connected_scale.timer == expected
 
 
+async def test_start_and_stop_button(scale: AcaiaScale, clock: SimpleNamespace) -> None:
+    """Pressing different buttons after each other keeps the elapsed time."""
+    await receive(scale, m.BUTTON_START)
+    clock.value += 10
+    await receive(scale, m.BUTTON_STOP)
+    clock.value += 5
+    assert not scale.timer_running
+    assert scale.timer == 10
+
+    await receive(scale, m.BUTTON_START)
+    clock.value += 2
+    await receive(scale, m.BUTTON_STOP)
+    assert scale.timer == 12
+
+
+async def test_start_button_after_stop_command(
+    connected_scale: AcaiaScale, clock: SimpleNamespace
+) -> None:
+    """A timer that was stopped by a command is resumed with the button."""
+    await receive(connected_scale, m.BUTTON_START)
+    clock.value += 10
+    await connected_scale.start_stop_timer()
+
+    await receive(connected_scale, m.BUTTON_START)
+    clock.value += 2
+
+    assert connected_scale.timer_running
+    assert connected_scale.timer == 12
+
+
 async def test_stop_button_twice(scale: AcaiaScale, clock: SimpleNamespace) -> None:
     """A second press of the stop button resets the timer."""
     scale.timer_running = True

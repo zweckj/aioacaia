@@ -103,7 +103,7 @@ class AcaiaScale:
         self.timer_running = False
         self._timer_start: float | None = None
         self._timer_stop: float | None = None
-        self._button_pressed = False
+        self._last_button: ButtonType | None = None
         self._last_timer_command: float | None = None
 
         # connection diagnostics
@@ -474,6 +474,7 @@ class AcaiaScale:
             self.timer_running = False
             self._timer_stop = time.monotonic()
         self._last_timer_command = time.monotonic()
+        self._last_button = None
         if self._notify_callback is not None:
             self._notify_callback()
 
@@ -488,6 +489,7 @@ class AcaiaScale:
             await self._enqueue_command(Command.START_TIMER)
             self._timer_start = time.monotonic()
         self._last_timer_command = time.monotonic()
+        self._last_button = None
         if self._notify_callback is not None:
             self._notify_callback()
 
@@ -648,25 +650,25 @@ class AcaiaScale:
             self._timer_start = None
             self._timer_stop = None
             self.timer_running = False
-            self._button_pressed = False
+            self._last_button = None
 
-        def reset_on_power_button() -> None:
-            """Pressing the power button two consecutive times resets the timer."""
-            if self._button_pressed:
+        def reset_on_second_press() -> None:
+            """Pressing the same button two consecutive times resets the timer."""
+            if self._last_button == button:
                 reset()
             else:
-                self._button_pressed = True
+                self._last_button = button
 
         if button == ButtonType.START:
             self._start_timer()
-            reset_on_power_button()
+            reset_on_second_press()
         elif button == ButtonType.STOP:
             self.timer_running = False
             if elapsed_time is None:
                 self._timer_stop = time.monotonic()
             else:
                 self._update_timer(elapsed_time)
-            reset_on_power_button()
+            reset_on_second_press()
         elif button == ButtonType.RESET:
             reset()
 
