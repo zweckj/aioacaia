@@ -9,7 +9,6 @@ import asyncio
 
 from aioacaia import AcaiaScale
 from aioacaia.discovery import find_acaia_devices, is_new_scale
-from bleak import BleakScanner
 
 
 async def main() -> None:
@@ -17,13 +16,10 @@ async def main() -> None:
     if not addresses:
         raise RuntimeError("No Acaia scale found")
 
-    device = await BleakScanner.find_device_by_address(addresses[0])
-    if device is None:
-        raise RuntimeError("Scale is no longer available")
-
+    address = addresses[0]
     scale = AcaiaScale(
-        device,
-        is_new_style_scale=await is_new_scale(device),
+        address,
+        is_new_style_scale=await is_new_scale(address),
     )
     await scale.connect()
 

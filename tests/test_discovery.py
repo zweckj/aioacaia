@@ -76,6 +76,25 @@ async def test_is_new_scale(connect: AsyncMock, uuid: str, expected: bool) -> No
     client.disconnect.assert_awaited_once()
 
 
+async def test_is_new_scale_address(connect: AsyncMock) -> None:
+    """An address is looked up with the given scanner."""
+    connect.return_value.services.characteristics = {1: Mock(uuid=DEFAULT_CHAR_ID)}
+    scanner = Mock(find_device_by_address=AsyncMock(return_value=DEVICE))
+
+    assert await is_new_scale(DEVICE.address, scanner)
+    scanner.find_device_by_address.assert_awaited_once_with(DEVICE.address)
+    assert connect.call_args.args[1] is DEVICE
+
+
+async def test_is_new_scale_address_not_found(connect: AsyncMock) -> None:
+    """An address that isn't found is reported without connecting."""
+    scanner = Mock(find_device_by_address=AsyncMock(return_value=None))
+
+    with pytest.raises(AcaiaDeviceNotFound, match=DEVICE.address):
+        await is_new_scale(DEVICE.address, scanner)
+    connect.assert_not_awaited()
+
+
 async def test_is_new_scale_unknown_device(connect: AsyncMock) -> None:
     """A device without a known characteristic is rejected."""
     connect.return_value.services.characteristics = {1: Mock(uuid="unknown")}

@@ -37,8 +37,29 @@ async def scan(scanner: BleakScanner, timeout: float) -> list[str]:
     return addresses
 
 
-async def is_new_scale(ble_device: BLEDevice) -> bool:
-    """Check whether the scale uses the new-style characteristics."""
+async def _find_device(address: str, scanner: BleakScanner | None) -> BLEDevice:
+    """Look up the device with the given address."""
+    try:
+        device = await (scanner or BleakScanner).find_device_by_address(address)
+    except BleakError as ex:
+        raise AcaiaError(ex) from ex
+    if device is None:
+        raise AcaiaDeviceNotFound(address, f"Device with address {address} not found")
+    return device
+
+
+async def is_new_scale(
+    address_or_ble_device: str | BLEDevice, scanner: BleakScanner | None = None
+) -> bool:
+    """Check whether the scale uses the new-style characteristics.
+
+    The scanner is only used to look up an address.
+    """
+    if isinstance(address_or_ble_device, str):
+        ble_device = await _find_device(address_or_ble_device, scanner)
+    else:
+        ble_device = address_or_ble_device
+
     try:
         client = await establish_connection(
             BleakClient,
