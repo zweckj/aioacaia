@@ -302,6 +302,38 @@ def test_flow_rate_skips_nonpositive_time_deltas():
     assert scale.flow_rate is None
 
 
+async def test_flow_rate_history(clock: SimpleNamespace) -> None:
+    """The flow rate follows rising weights of the last 5 seconds."""
+    scale = _make_scale()
+    for weight in (0, 2, 4, 6):
+        scale._update_weight(weight)
+        clock.value += 1
+    assert scale.flow_rate == pytest.approx(2)
+
+    # Slightly less weight is noise, clearly less means that something was removed
+    scale._update_weight(5.5)
+    assert scale.flow_rate == pytest.approx(2)
+    scale._update_weight(1)
+    assert [weight for _, weight in scale.weight_history] == [1]
+
+    clock.value += 6
+    scale._update_weight(1)
+    assert not scale.weight_history
+
+
+async def test_stop_button_twice_resets_timer(clock: SimpleNamespace) -> None:
+    """A second press of the stop button resets the timer."""
+    scale = _make_scale()
+    scale._start_timer()
+    clock.value += 10
+
+    await scale.on_bluetooth_data_received(Mock(), bytearray(m.BUTTON_STOP))
+    assert scale.timer == 10
+
+    await scale.on_bluetooth_data_received(Mock(), bytearray(m.BUTTON_STOP))
+    assert scale.timer == 0
+
+
 async def test_tare_enqueues_command():
     """Taring enqueues the tare command."""
     scale = _make_scale()

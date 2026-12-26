@@ -1,5 +1,7 @@
 """Tests for aioacaia.parser covering each message-parsing path."""
 
+from unittest.mock import Mock
+
 import pytest
 
 from aioacaia.exceptions import (
@@ -17,7 +19,7 @@ from aioacaia.messages import (
     TimerMessage,
     WeightMessage,
 )
-from aioacaia.parser import decode
+from aioacaia.parser import decode, notification_handler
 from aioacaia.scale import AcaiaScale
 from tests.fixtures import messages as m
 
@@ -336,3 +338,69 @@ def test_decode_heartbeat_wrapped_button():
     assert isinstance(msg, ButtonMessage)
     assert msg.button is ButtonType.START
     assert msg.timer_running is True
+
+
+@pytest.mark.parametrize("raw", [m.BAD_CHECKSUM, m.UNKNOWN_TYPE])
+async def test_scale_skips_invalid_frame(raw: bytes) -> None:
+    """A frame that can't be decoded doesn't affect the one behind it."""
+    scale = AcaiaScale("aa:bb:cc:dd:ee:ff")
+
+    await scale.on_bluetooth_data_received(Mock(), bytearray(raw + m.WEIGHT))
+
+    assert scale.weight == pytest.approx(175.9)
+
+
+async def test_scale_ignores_bytes_before_header() -> None:
+    """Bytes in front of a frame are skipped."""
+    scale = AcaiaScale("aa:bb:cc:dd:ee:ff")
+
+    await scale.on_bluetooth_data_received(Mock(), bytearray(m.LEADING_GARBAGE))
+
+    assert scale.weight == pytest.approx(175.9)
+
+
+def test_decode_heartbeat_unknown_result_type() -> None:
+    """An ack for an unknown kind of command is still decoded."""
+    msg = _decode_message(m.frame(11, bytes([0x00, 0xFF])))
+
+    assert msg == AckMessage(0, AckResultType.UNKNOWN, AckResultCode.ALIVE_SUCCESS)
+
+
+def test_decode_heartbeat_unknown_nested_record() -> None:
+    """An ack in front of an unknown record is returned by itself."""
+    msg = _decode_message(m.frame(11, bytes([0x00, 0xE0, 0x63])))
+
+    assert msg == AckMessage(0, AckResultType.CMD, AckResultCode.ALIVE_SUCCESS)
+
+
+def test_decode_button_truncated_nested_button() -> None:
+    """A button record without its key keeps the press in front of it."""
+    msg = _decode_message(m.frame(8, bytes([8, 8])))
+
+    assert msg == ButtonMessage(ButtonType.START, True)
+
+
+def test_decode_event_without_payload_raises() -> None:
+    """An event frame needs at least a message type."""
+    raw = m._frame(m._EVENT_CMD, b"")
+
+    with pytest.raises(AcaiaMessageError, match="Event payload is too short"):
+        decode(bytearray(raw))
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (m.SETTINGS_GRAMS, ["Battery: 93", "Units: grams"]),
+        (m.WEIGHT, ["Weight: 175.9"]),
+    ],
+)
+def test_notification_handler(
+    caplog: pytest.LogCaptureFixture, raw: bytes, expected: list[str]
+) -> None:
+    """The sample callback logs what it received."""
+    caplog.set_level("INFO")
+
+    notification_handler(Mock(), bytearray(raw))
+
+    assert caplog.messages == expected

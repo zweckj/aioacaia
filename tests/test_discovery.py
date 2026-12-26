@@ -11,7 +11,12 @@ from bleak.exc import BleakError
 from bleak_retry_connector import BleakNotFoundError
 
 from aioacaia.const import DEFAULT_CHAR_ID, OLD_STYLE_CHAR_ID
-from aioacaia.discovery import derive_model_name, is_new_scale, scan
+from aioacaia.discovery import (
+    derive_model_name,
+    find_acaia_devices,
+    is_new_scale,
+    scan,
+)
 from aioacaia.exceptions import AcaiaDeviceNotFound, AcaiaError, AcaiaUnknownDevice
 
 DEVICE = BLEDevice("aa:bb:cc:dd:ee:ff", "LUNAR-123456", None)
@@ -63,6 +68,16 @@ async def test_scan_finds_baratza_sette() -> None:
     ]
 
 
+async def test_find_acaia_devices() -> None:
+    """Scales are found with the given scanner or with a new one."""
+    scanner = Mock(discover=AsyncMock(return_value=[DEVICE]))
+
+    assert await find_acaia_devices(scanner=scanner) == [DEVICE.address]
+    with patch("aioacaia.discovery.BleakScanner") as new_scanner:
+        new_scanner.return_value.__aenter__.return_value = scanner
+        assert await find_acaia_devices() == [DEVICE.address]
+
+
 @pytest.mark.parametrize(
     ("uuid", "expected"), [(DEFAULT_CHAR_ID, True), (OLD_STYLE_CHAR_ID, False)]
 )
@@ -91,6 +106,15 @@ async def test_is_new_scale_address_not_found(connect: AsyncMock) -> None:
     scanner = Mock(find_device_by_address=AsyncMock(return_value=None))
 
     with pytest.raises(AcaiaDeviceNotFound, match=DEVICE.address):
+        await is_new_scale(DEVICE.address, scanner)
+    connect.assert_not_awaited()
+
+
+async def test_is_new_scale_lookup_error(connect: AsyncMock) -> None:
+    """An error while looking up an address is translated."""
+    scanner = Mock(find_device_by_address=AsyncMock(side_effect=BleakError))
+
+    with pytest.raises(AcaiaError):
         await is_new_scale(DEVICE.address, scanner)
     connect.assert_not_awaited()
 
