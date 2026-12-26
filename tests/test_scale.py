@@ -5,7 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from bleak.backends.device import BLEDevice
 from bleak.exc import BleakDeviceNotFoundError, BleakError
+from bleak_retry_connector import BleakNotFoundError
 
 from aioacaia import scale as scale_module
 from aioacaia.const import UnitMass
@@ -385,17 +387,28 @@ async def test_connect_waits_out_reconnect_cooldown(monkeypatch):
     assert scale.connected is True
 
 
-async def test_connect_preserves_device_not_found(monkeypatch):
+@pytest.mark.parametrize(
+    "error", [BleakDeviceNotFoundError(_ADDRESS), BleakNotFoundError()]
+)
+async def test_connect_preserves_device_not_found(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
     """A missing device is reported with the library's specific exception."""
     monkeypatch.setattr(
-        scale_module,
-        "establish_connection",
-        AsyncMock(side_effect=BleakDeviceNotFoundError(_ADDRESS)),
+        scale_module, "establish_connection", AsyncMock(side_effect=error)
     )
-    device = SimpleNamespace(name="Test Scale", address=_ADDRESS)
-    scale = AcaiaScale(device)
+    scale = AcaiaScale(BLEDevice(_ADDRESS, "Test Scale", None))
 
-    with pytest.raises(AcaiaDeviceNotFound):
+    with pytest.raises(AcaiaDeviceNotFound, match=f"{_ADDRESS.upper()} not found"):
+        await scale.connect(setup_tasks=False)
+
+
+async def test_connect_address_not_found() -> None:
+    """An address that can't be found is part of the error message."""
+    scanner = Mock(find_device_by_address=AsyncMock(return_value=None))
+    scale = _make_scale(scanner=scanner)
+
+    with pytest.raises(AcaiaDeviceNotFound, match=f"{_ADDRESS.upper()} not found"):
         await scale.connect(setup_tasks=False)
 
 

@@ -106,7 +106,7 @@ async def test_is_new_scale_unknown_device(connect: AsyncMock) -> None:
 async def test_is_new_scale_connection_error(connect: AsyncMock) -> None:
     """Connection errors are translated."""
     connect.side_effect = BleakNotFoundError
-    with pytest.raises(AcaiaDeviceNotFound):
+    with pytest.raises(AcaiaDeviceNotFound, match=f"{DEVICE.address} not found"):
         await is_new_scale(DEVICE)
 
     connect.side_effect = BleakError
