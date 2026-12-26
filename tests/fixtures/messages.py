@@ -18,6 +18,11 @@ def frame(msg_type: int, payload: bytes) -> bytes:
     return _frame(_EVENT_CMD, bytes([msg_type]) + payload)
 
 
+def weight(grams: int) -> bytes:
+    """Build a weight notification for whole grams, up to 6553."""
+    return frame(5, (grams * 10).to_bytes(4, "little") + bytes([0x01, 0x00]))
+
+
 # Reusable sub-payloads with known decoded values.
 _WEIGHT = bytes([0xDF, 0x06, 0x00, 0x00, 0x01, 0x00])  # -> 175.9 g (unit 1, positive)
 _TIME = bytes([0x01, 0x1E, 0x05])  # -> 90.5 s (1 min, 30 s, .5)

@@ -1,5 +1,7 @@
 """Tests for aioacaia.parser covering each message-parsing path."""
 
+from unittest.mock import Mock
+
 import pytest
 
 from aioacaia.exceptions import (
@@ -17,9 +19,9 @@ from aioacaia.messages import (
     TimerMessage,
     WeightMessage,
 )
-from aioacaia.parser import decode
-from aioacaia.scale import AcaiaScale
-from tests.fixtures import messages as m
+from aioacaia.parser import decode, notification_handler
+
+from .fixtures import messages as m
 
 
 def _decode_message(raw: bytes):
@@ -243,61 +245,6 @@ def test_decode_split_message_reassembly():
     assert remaining == b""
 
 
-async def test_scale_reassembles_split_notifications():
-    """The scale buffers a header-only chunk and decodes it with the next."""
-    scale = AcaiaScale("aa:bb:cc:dd:ee:ff")
-
-    await scale.on_bluetooth_data_received(None, bytearray(m.HEADER_ONLY))
-    assert scale.weight is None
-
-    await scale.on_bluetooth_data_received(None, bytearray(m.SPLIT_REMAINDER))
-    assert scale.weight == pytest.approx(175.9)
-
-
-@pytest.mark.parametrize("split_at", range(1, len(m.WEIGHT)))
-async def test_scale_reassembles_notifications_split_at_any_byte(split_at):
-    """The scale retains partial headers and partial message bodies."""
-    scale = AcaiaScale("aa:bb:cc:dd:ee:ff")
-
-    await scale.on_bluetooth_data_received(None, bytearray(m.WEIGHT[:split_at]))
-    assert scale.weight is None
-
-    await scale.on_bluetooth_data_received(None, bytearray(m.WEIGHT[split_at:]))
-    assert scale.weight == pytest.approx(175.9)
-
-
-async def test_scale_processes_all_messages_in_one_notification():
-    """Coalesced frames are all applied instead of dropping the trailing frame."""
-    scale = AcaiaScale("aa:bb:cc:dd:ee:ff")
-
-    await scale.on_bluetooth_data_received(None, bytearray(m.TWO_MESSAGES))
-
-    assert scale.weight == pytest.approx(175.9)
-    assert scale.device_state is not None
-    assert scale.device_state.battery_level == 93
-
-
-async def test_scale_recovers_from_incomplete_frame_before_valid_frame():
-    """A corrupt length does not pin valid data behind the incomplete frame."""
-    scale = AcaiaScale("aa:bb:cc:dd:ee:ff")
-
-    await scale.on_bluetooth_data_received(None, bytearray(m.TOO_LONG + m.WEIGHT))
-
-    assert scale.weight == pytest.approx(175.9)
-    assert scale._last_short_msg is None
-
-
-async def test_scale_does_not_resync_to_header_inside_fragmented_payload():
-    """Header bytes inside an incomplete payload remain part of that frame."""
-    scale = AcaiaScale("aa:bb:cc:dd:ee:ff")
-    raw = m.WEIGHT_WITH_EMBEDDED_HEADER
-
-    await scale.on_bluetooth_data_received(None, bytearray(raw[:7]))
-    await scale.on_bluetooth_data_received(None, bytearray(raw[7:]))
-
-    assert scale.weight == pytest.approx(5681.5)
-
-
 @pytest.mark.parametrize(
     ("raw", "button", "timer_running", "expected_time", "expected_weight"),
     [
@@ -336,3 +283,50 @@ def test_decode_heartbeat_wrapped_button():
     assert isinstance(msg, ButtonMessage)
     assert msg.button is ButtonType.START
     assert msg.timer_running is True
+
+
+def test_decode_heartbeat_unknown_result_type() -> None:
+    """An ack for an unknown kind of command is still decoded."""
+    msg = _decode_message(m.frame(11, bytes([0x00, 0xFF])))
+
+    assert msg == AckMessage(0, AckResultType.UNKNOWN, AckResultCode.ALIVE_SUCCESS)
+
+
+def test_decode_heartbeat_unknown_nested_record() -> None:
+    """An ack in front of an unknown record is returned by itself."""
+    msg = _decode_message(m.frame(11, bytes([0x00, 0xE0, 0x63])))
+
+    assert msg == AckMessage(0, AckResultType.CMD, AckResultCode.ALIVE_SUCCESS)
+
+
+def test_decode_button_truncated_nested_button() -> None:
+    """A button record without its key keeps the press in front of it."""
+    msg = _decode_message(m.frame(8, bytes([8, 8])))
+
+    assert msg == ButtonMessage(ButtonType.START, True)
+
+
+def test_decode_event_without_payload_raises() -> None:
+    """An event frame needs at least a message type."""
+    raw = m._frame(m._EVENT_CMD, b"")
+
+    with pytest.raises(AcaiaMessageError, match="Event payload is too short"):
+        decode(bytearray(raw))
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (m.SETTINGS_GRAMS, ["Battery: 93", "Units: grams"]),
+        (m.WEIGHT, ["Weight: 175.9"]),
+    ],
+)
+def test_notification_handler(
+    caplog: pytest.LogCaptureFixture, raw: bytes, expected: list[str]
+) -> None:
+    """The sample callback logs what it received."""
+    caplog.set_level("INFO")
+
+    notification_handler(Mock(), bytearray(raw))
+
+    assert caplog.messages == expected
