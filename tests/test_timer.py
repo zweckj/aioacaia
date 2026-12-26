@@ -46,9 +46,7 @@ async def test_button_while_running(
     assert connected_scale.timer == expected
 
 
-async def test_start_and_stop_button(
-    scale: AcaiaScale, clock: SimpleNamespace
-) -> None:
+async def test_start_and_stop_button(scale: AcaiaScale, clock: SimpleNamespace) -> None:
     """Pressing different buttons after each other keeps the elapsed time."""
     await receive(scale, m.BUTTON_START)
     clock.value += 10
