@@ -75,7 +75,9 @@ async def is_new_scale(
         finally:
             await client.disconnect()
     except BleakNotFoundError as ex:
-        raise AcaiaDeviceNotFound("Device not found") from ex
+        raise AcaiaDeviceNotFound(
+            ble_device.address, f"Device with address {ble_device.address} not found"
+        ) from ex
     except (BleakError, TimeoutError) as ex:
         raise AcaiaError(ex) from ex
 
