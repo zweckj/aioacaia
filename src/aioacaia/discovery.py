@@ -2,14 +2,10 @@
 
 import logging
 
-from bleak import BleakScanner
+from bleak import BleakClient, BleakScanner
 from bleak.backends.device import BLEDevice
-from bleak.exc import BleakDeviceNotFoundError, BleakError
-from bleak_retry_connector import (
-    BleakClientWithServiceCache,
-    BleakNotFoundError,
-    establish_connection,
-)
+from bleak.exc import BleakError
+from bleak_retry_connector import BleakNotFoundError, establish_connection
 
 from .const import DEFAULT_CHAR_ID, OLD_STYLE_CHAR_ID, SCALE_START_NAMES
 from .exceptions import AcaiaDeviceNotFound, AcaiaError, AcaiaUnknownDevice
@@ -41,24 +37,15 @@ async def scan(scanner: BleakScanner, timeout: float) -> list[str]:
     return addresses
 
 
-async def is_new_scale(address_or_ble_device: str | BLEDevice) -> bool:
+async def is_new_scale(ble_device: BLEDevice) -> bool:
     """Check whether the scale uses the new-style characteristics."""
     try:
-        if isinstance(address_or_ble_device, str):
-            device = await BleakScanner.find_device_by_address(address_or_ble_device)
-            if device is None:
-                raise AcaiaDeviceNotFound(
-                    address_or_ble_device,
-                    f"Device with address {address_or_ble_device} not found",
-                )
-        else:
-            device = address_or_ble_device
-
         client = await establish_connection(
-            BleakClientWithServiceCache,
-            device,
-            device.name or "Unknown",
+            BleakClient,
+            ble_device,
+            ble_device.name or "Unknown",
             max_attempts=3,
+            use_services_cache=False,
         )
         try:
             characteristics = [
@@ -66,9 +53,7 @@ async def is_new_scale(address_or_ble_device: str | BLEDevice) -> bool:
             ]
         finally:
             await client.disconnect()
-    except AcaiaDeviceNotFound:
-        raise
-    except (BleakDeviceNotFoundError, BleakNotFoundError) as ex:
+    except BleakNotFoundError as ex:
         raise AcaiaDeviceNotFound("Device not found") from ex
     except (BleakError, TimeoutError) as ex:
         raise AcaiaError(ex) from ex
