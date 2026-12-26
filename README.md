@@ -1,5 +1,8 @@
 # aioacaia
 
+[![Tests](https://github.com/zweckj/aioacaia/actions/workflows/tests.yaml/badge.svg)](https://github.com/zweckj/aioacaia/actions/workflows/tests.yaml)
+[![codecov](https://codecov.io/gh/zweckj/aioacaia/graph/badge.svg)](https://codecov.io/gh/zweckj/aioacaia)
+
 Async Python library for interacting with Acaia Bluetooth scales.
 
 ## Usage
