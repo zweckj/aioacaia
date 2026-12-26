@@ -1,12 +1,10 @@
 """Tests for aioacaia.discovery."""
 
-from collections.abc import Iterator
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from bleak import BleakScanner
-from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 from bleak_retry_connector import BleakNotFoundError
 
@@ -19,17 +17,7 @@ from aioacaia.discovery import (
 )
 from aioacaia.exceptions import AcaiaDeviceNotFound, AcaiaError, AcaiaUnknownDevice
 
-DEVICE = BLEDevice("aa:bb:cc:dd:ee:ff", "LUNAR-123456", None)
-
-
-@pytest.fixture
-def connect() -> Iterator[AsyncMock]:
-    """Patch establish_connection to return a fake client."""
-    client = Mock(disconnect=AsyncMock())
-    with patch(
-        "aioacaia.discovery.establish_connection", return_value=client
-    ) as connect:
-        yield connect
+from .common import DEVICE
 
 
 @pytest.mark.parametrize(
@@ -68,11 +56,10 @@ async def test_scan_finds_baratza_sette() -> None:
     ]
 
 
-async def test_find_acaia_devices() -> None:
+async def test_find_acaia_devices(scanner: Mock) -> None:
     """Scales are found with the given scanner or with a new one."""
-    scanner = Mock(discover=AsyncMock(return_value=[DEVICE]))
-
     assert await find_acaia_devices(scanner=scanner) == [DEVICE.address]
+
     with patch("aioacaia.discovery.BleakScanner") as new_scanner:
         new_scanner.return_value.__aenter__.return_value = scanner
         assert await find_acaia_devices() == [DEVICE.address]
@@ -81,59 +68,71 @@ async def test_find_acaia_devices() -> None:
 @pytest.mark.parametrize(
     ("uuid", "expected"), [(DEFAULT_CHAR_ID, True), (OLD_STYLE_CHAR_ID, False)]
 )
-async def test_is_new_scale(connect: AsyncMock, uuid: str, expected: bool) -> None:
+async def test_is_new_scale(
+    establish_connection: AsyncMock, client: AsyncMock, uuid: str, expected: bool
+) -> None:
     """The scale is identified by its characteristics, read without the cache."""
-    client = connect.return_value
     client.services.characteristics = {1: Mock(uuid=uuid)}
 
     assert await is_new_scale(DEVICE) is expected
-    assert connect.call_args.kwargs["use_services_cache"] is False
+    assert establish_connection.call_args.kwargs["use_services_cache"] is False
     client.disconnect.assert_awaited_once()
 
 
-async def test_is_new_scale_address(connect: AsyncMock) -> None:
+async def test_is_new_scale_address(
+    establish_connection: AsyncMock, client: AsyncMock, scanner: Mock
+) -> None:
     """An address is looked up with the given scanner."""
-    connect.return_value.services.characteristics = {1: Mock(uuid=DEFAULT_CHAR_ID)}
-    scanner = Mock(find_device_by_address=AsyncMock(return_value=DEVICE))
+    client.services.characteristics = {1: Mock(uuid=DEFAULT_CHAR_ID)}
 
     assert await is_new_scale(DEVICE.address, scanner)
     scanner.find_device_by_address.assert_awaited_once_with(DEVICE.address)
-    assert connect.call_args.args[1] is DEVICE
+    assert establish_connection.call_args.args[1] is DEVICE
 
 
-async def test_is_new_scale_address_not_found(connect: AsyncMock) -> None:
+async def test_is_new_scale_address_not_found(
+    establish_connection: AsyncMock, scanner: Mock
+) -> None:
     """An address that isn't found is reported without connecting."""
-    scanner = Mock(find_device_by_address=AsyncMock(return_value=None))
+    scanner.find_device_by_address.return_value = None
 
     with pytest.raises(AcaiaDeviceNotFound, match=DEVICE.address):
         await is_new_scale(DEVICE.address, scanner)
-    connect.assert_not_awaited()
+    establish_connection.assert_not_awaited()
 
 
-async def test_is_new_scale_lookup_error(connect: AsyncMock) -> None:
+async def test_is_new_scale_lookup_error(
+    establish_connection: AsyncMock, scanner: Mock
+) -> None:
     """An error while looking up an address is translated."""
-    scanner = Mock(find_device_by_address=AsyncMock(side_effect=BleakError))
+    scanner.find_device_by_address.side_effect = BleakError
 
     with pytest.raises(AcaiaError):
         await is_new_scale(DEVICE.address, scanner)
-    connect.assert_not_awaited()
+    establish_connection.assert_not_awaited()
 
 
-async def test_is_new_scale_unknown_device(connect: AsyncMock) -> None:
+@pytest.mark.usefixtures("establish_connection")
+async def test_is_new_scale_unknown_device(client: AsyncMock) -> None:
     """A device without a known characteristic is rejected."""
-    connect.return_value.services.characteristics = {1: Mock(uuid="unknown")}
+    client.services.characteristics = {1: Mock(uuid="unknown")}
 
     with pytest.raises(AcaiaUnknownDevice):
         await is_new_scale(DEVICE)
 
 
-async def test_is_new_scale_connection_error(connect: AsyncMock) -> None:
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [(BleakNotFoundError, AcaiaDeviceNotFound), (BleakError, AcaiaError)],
+)
+async def test_is_new_scale_connection_error(
+    establish_connection: AsyncMock,
+    error: type[Exception],
+    expected: type[Exception],
+) -> None:
     """Connection errors are translated."""
-    connect.side_effect = BleakNotFoundError
-    with pytest.raises(AcaiaDeviceNotFound):
-        await is_new_scale(DEVICE)
+    establish_connection.side_effect = error
 
-    connect.side_effect = BleakError
-    with pytest.raises(AcaiaError) as exc_info:
+    with pytest.raises(expected) as exc_info:
         await is_new_scale(DEVICE)
-    assert exc_info.type is AcaiaError
+    assert exc_info.type is expected
