@@ -28,6 +28,20 @@ jobs:
       with:
         python-version: ${{ env.DEFAULT_PYTHON }}
     
+    - name: Check the version was bumped
+      env:
+        TAG: ${{ github.event.release.tag_name }}
+      run: |
+        version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+        if [ -n "$TAG" ] && [ "${TAG#v}" != "$version" ]; then
+          echo "::error::Release $TAG doesn't match version $version in pyproject.toml"
+          exit 1
+        fi
+        if curl -sf -o /dev/null "https://pypi.org/pypi/aioacaia/$version/json"; then
+          echo "::error::aioacaia $version is already on PyPI, bump the version"
+          exit 1
+        fi
+
     - name: Set up uv
       run: pipx install uv
 
