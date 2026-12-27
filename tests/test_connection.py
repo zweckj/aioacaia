@@ -1,6 +1,7 @@
 """Tests for connecting to and disconnecting from a scale."""
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -97,6 +98,19 @@ async def test_connect_address_not_found(
     assert not scale.connected
 
 
+async def test_connect_address_lookup_error(
+    establish_connection: AsyncMock, scanner: Mock
+) -> None:
+    """An error while looking up an address is translated."""
+    scanner.find_device_by_address.side_effect = BleakError
+    scale = AcaiaScale(DEVICE.address, scanner=scanner)
+
+    with pytest.raises(AcaiaError, match="Error looking up device"):
+        await scale.connect()
+
+    establish_connection.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     ("error", "expected", "message"),
     [
@@ -155,16 +169,79 @@ async def test_setup_fails(
 
 
 async def test_connect_waits_out_reconnect_cooldown(
-    scale: AcaiaScale, sleep: AsyncMock
+    scale: AcaiaScale, sleep: AsyncMock, clock: SimpleNamespace
 ) -> None:
-    """A recent disconnect delays setup instead of returning disconnected."""
-    scale.last_disconnect_time = 100.0
+    """A recent disconnect delays setup, even if the system clock was changed."""
+    with patch("aioacaia.scale.time.time", return_value=5000.0):
+        scale.device_disconnected_handler()
+    clock.value += 10
 
-    with patch("aioacaia.scale.time.time", return_value=110.0):
+    with patch("aioacaia.scale.time.time", return_value=100.0):
         await scale.connect(setup_tasks=False)
 
     assert sleep.await_args_list[0].args == (5.0,)
     assert scale.connected
+    # Home Assistant shows it in the diagnostics, so it stays a time of day
+    assert scale.last_disconnect_time == 5000.0
+
+
+async def test_concurrent_commands_connect_once(
+    scale: AcaiaScale, client: AsyncMock, establish_connection: AsyncMock
+) -> None:
+    """Commands that are sent at the same time share one connection."""
+    await asyncio.gather(scale.tare(), scale.start_stop_timer())
+
+    establish_connection.assert_awaited_once()
+    writes = [command for _, command in await wait_for_writes(client, 7)]
+    assert {Command.TARE, Command.START_TIMER} <= set(writes)
+
+
+async def test_waiting_connect_tries_again(
+    scale: AcaiaScale, client: AsyncMock, establish_connection: AsyncMock
+) -> None:
+    """A failed connection only fails the call that started it."""
+    establish_connection.side_effect = [BleakError(), client]
+
+    results = await asyncio.gather(
+        scale.connect(), scale.connect(), return_exceptions=True
+    )
+
+    assert isinstance(results[0], AcaiaError)
+    assert results[1] is None
+    assert scale.connected
+
+
+async def test_late_disconnect_of_earlier_connection(
+    scale: AcaiaScale, establish_connection: AsyncMock, notify: Mock
+) -> None:
+    """An earlier connection can't close the current one."""
+    earlier_client, current_client = AsyncMock(), AsyncMock()
+    establish_connection.side_effect = [earlier_client, current_client]
+    await scale.connect()
+    await scale.disconnect()
+    await scale.connect()
+    disconnected = establish_connection.call_args.kwargs["disconnected_callback"]
+
+    disconnected(earlier_client)
+    assert scale.connected
+    notify.assert_not_called()
+
+    disconnected(current_client)
+    assert not scale.connected
+    notify.assert_called_once_with()
+
+
+async def test_disconnect_starts_reconnect_cooldown(
+    scale: AcaiaScale, client: AsyncMock, establish_connection: AsyncMock
+) -> None:
+    """The callback of a client that is being disconnected isn't ignored."""
+    await scale.connect()
+    disconnected = establish_connection.call_args.kwargs["disconnected_callback"]
+    client.disconnect.side_effect = lambda: disconnected(client)
+
+    await scale.disconnect()
+
+    assert scale.last_disconnect_time is not None
 
 
 async def test_connection_lost(
