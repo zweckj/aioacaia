@@ -49,6 +49,7 @@ async def test_weight_of_button(scale: AcaiaScale) -> None:
     [
         pytest.param(m.HEARTBEAT_BARE_ALIVE, id="bare_heartbeat"),
         pytest.param(b"\x01\x02", id="no_header"),
+        pytest.param(m.UNKNOWN_COMMAND, id="unknown_command"),
     ],
 )
 async def test_nothing_to_notify(scale: AcaiaScale, notify: Mock, raw: bytes) -> None:

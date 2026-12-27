@@ -10,13 +10,22 @@ from aioacaia.const import DEFAULT_CHAR_ID, HEARTBEAT_INTERVAL, OLD_STYLE_CHAR_I
 from aioacaia.encoder import Command
 from aioacaia.scale import AcaiaScale
 
-from .common import DEVICE, background_tasks, wait_for_writes
+from .common import (
+    DEVICE,
+    background_tasks,
+    queued_commands,
+    real_sleep,
+    wait_for_writes,
+)
 
 
 async def test_heartbeats_new_style(
     scale: AcaiaScale, client: AsyncMock, sleep: AsyncMock
 ) -> None:
-    """A new-style scale is authenticated and asked for its settings every second."""
+    """A new-style scale is authenticated and asked for its settings every second.
+
+    It needs all three commands, in this order.
+    """
     await scale.connect()
     writes = await wait_for_writes(client, 8)
 
@@ -41,6 +50,30 @@ async def test_heartbeats_old_style(
 
     assert writes[2:] == [(OLD_STYLE_CHAR_ID, Command.HEARTBEAT)] * 2
     sleep.assert_any_await(HEARTBEAT_INTERVAL)
+
+
+async def test_slow_writes_do_not_delay_commands(
+    scale: AcaiaScale, client: AsyncMock, sleep: AsyncMock
+) -> None:
+    """A command only waits for one round of heartbeats, however slow the writes are."""
+    await scale.connect()
+    await wait_for_writes(client, 2)
+    can_write = asyncio.Event()
+
+    async def slow_write(*_: object) -> None:
+        await can_write.wait()
+
+    client.write_gatt_char.side_effect = slow_write
+    heartbeat_rounds = sleep.await_count + 20
+    while sleep.await_count < heartbeat_rounds:
+        await real_sleep(0)
+
+    await scale.tare()
+
+    commands = [command for _, command in queued_commands(scale)]
+    assert commands[-1] == Command.TARE
+    assert len(commands) <= 4
+    can_write.set()
 
 
 @pytest.mark.parametrize(
