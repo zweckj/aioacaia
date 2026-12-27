@@ -622,13 +622,15 @@ class AcaiaScale:
         # add to weight history for flow rate calculation
         if weight is not None:
             if self.weight_history:
-                # Check if weight is increasing before appending
-                if weight > self.weight_history[-1][1]:
-                    self.weight_history.append((timestamp, weight))
-                elif weight < self.weight_history[-1][1] - 1:
+                last_weight = self.weight_history[-1][1]
+                if weight < last_weight - 1:
                     # Clear history if weight decreases (1gr margin error)
                     self.weight_history.clear()
-                    self.weight_history.append((timestamp, weight))
+                else:
+                    # A smaller decrease is noise and counts as no change, so
+                    # the flow rate goes to 0 once nothing is added anymore
+                    weight = max(weight, last_weight)
+                self.weight_history.append((timestamp, weight))
             else:
                 self.weight_history.append((timestamp, weight))
         # Remove old readings (more than 5 seconds)

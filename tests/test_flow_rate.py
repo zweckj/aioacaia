@@ -44,15 +44,37 @@ async def test_implausible_flow_rate(
     assert scale.flow_rate is None
 
 
-async def test_same_weight_is_ignored(
-    scale: AcaiaScale, clock: SimpleNamespace
+@pytest.mark.parametrize(
+    "weights",
+    [
+        pytest.param((6,) * 6, id="same_weight"),
+        pytest.param((6, 5, 6, 5, 6, 5), id="noise"),
+    ],
+)
+async def test_flow_rate_after_pour(
+    scale: AcaiaScale, clock: SimpleNamespace, weights: tuple[int, ...]
 ) -> None:
-    """Only rising weights count, small drops are noise."""
+    """The flow rate falls to 0 when nothing is added anymore."""
     await receive_weights(scale, clock, 0, 2, 4, 6)
 
-    await receive_weights(scale, clock, 6, 5, interval=0.1)
+    flow_rates: list[float] = []
+    for weight in weights:
+        await receive_weights(scale, clock, weight)
+        assert scale.flow_rate is not None
+        flow_rates.append(scale.flow_rate)
 
-    assert scale.flow_rate == pytest.approx(2)
+    assert flow_rates[0] < 2
+    assert flow_rates == sorted(flow_rates, reverse=True)
+    assert flow_rates[-1] == 0
+
+
+async def test_noise_does_not_change_the_weight(
+    scale: AcaiaScale, clock: SimpleNamespace
+) -> None:
+    """A small drop is only ignored for the flow rate."""
+    await receive_weights(scale, clock, 6, 5)
+
+    assert scale.weight == 5
 
 
 async def test_removed_weight_starts_over(
