@@ -440,12 +440,15 @@ class AcaiaScale:
                 return
             try:
                 async with self._add_to_queue_lock:
-                    _LOGGER.debug("Sending heartbeat")
-                    if self._is_new_style_scale:
-                        await self._queue.put(self._command(self._auth))
-                    await self._queue.put(self._command(Command.HEARTBEAT))
-                    if self._is_new_style_scale:
-                        await self._queue.put(self._command(Command.GET_SETTINGS))
+                    # With slow writes, commands would wait behind more and more
+                    # heartbeats
+                    if self._queue.empty():
+                        _LOGGER.debug("Sending heartbeat")
+                        if self._is_new_style_scale:
+                            await self._queue.put(self._command(self._auth))
+                        await self._queue.put(self._command(Command.HEARTBEAT))
+                        if self._is_new_style_scale:
+                            await self._queue.put(self._command(Command.GET_SETTINGS))
             except asyncio.CancelledError:
                 self.connected = False
                 return
@@ -522,10 +525,10 @@ class AcaiaScale:
     ) -> None:
         """Receive data from the scale and update state for each message."""
         for msg in self._extract_messages(data):
-            if isinstance(msg, AckMessage):
-                # A bare keep-alive carries no state change; new-style scales
-                # send one every second and consumers shouldn't be notified
-                # for it.
+            if msg is None or isinstance(msg, AckMessage):
+                # Unknown frames and bare keep-alives carry no state change;
+                # new-style scales send a keep-alive every second and consumers
+                # shouldn't be notified for it.
                 continue
             self._apply_message(msg)
             if self._notify_callback is not None:
@@ -588,7 +591,7 @@ class AcaiaScale:
         _LOGGER.debug("Discarding incomplete frame before next header")
         return pending[next_start:]
 
-    def _apply_message(self, msg: ScaleMessage | Settings | None) -> None:
+    def _apply_message(self, msg: ScaleMessage | Settings) -> None:
         """Update scale state from a single decoded message."""
         match msg:
             case Settings():
