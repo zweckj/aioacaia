@@ -18,14 +18,15 @@ async def find_acaia_devices(
 ) -> list[str]:
     """Find Acaia devices and return their addresses."""
     _LOGGER.debug("Looking for ACAIA devices")
-    if scanner is None:
-        async with BleakScanner() as scanner:
-            return await scan(scanner, timeout)
-    return await scan(scanner, timeout)
+    return await scan(scanner or BleakScanner, timeout)
 
 
-async def scan(scanner: BleakScanner, timeout: float) -> list[str]:
-    """Scan for Acaia devices with the given scanner and return their addresses."""
+async def scan(scanner: BleakScanner | type[BleakScanner], timeout: float) -> list[str]:
+    """Scan for Acaia devices and return their addresses.
+
+    ``discover()`` of bleak starts a scanner of its own, so a given scanner must
+    not be scanning already.
+    """
     addresses = []
     devices = await scanner.discover(timeout=timeout)
     for device in devices:
