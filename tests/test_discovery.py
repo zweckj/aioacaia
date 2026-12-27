@@ -39,13 +39,14 @@ def test_derive_model_name(name: str | None, expected: str | None) -> None:
     assert derive_model_name(name) == expected
 
 
-async def test_scan_finds_baratza_sette() -> None:
-    """The Sette 270Wi is picked up by discovery, unrelated devices are not."""
+async def test_scan_finds_scales() -> None:
+    """Scales are picked up by their name, unrelated devices are not."""
     scanner = Mock(spec=BleakScanner)
     scanner.discover = AsyncMock(
         return_value=[
             SimpleNamespace(name="BARW27074A2", address="00:1C:97:17:74:A2"),
             SimpleNamespace(name="LUNAR-123456", address="aa:bb:cc:dd:ee:ff"),
+            SimpleNamespace(name="PEARL-244684", address="aa:bb:cc:dd:ee:00"),
             SimpleNamespace(name="Headphones", address="11:22:33:44:55:66"),
             SimpleNamespace(name=None, address="77:88:99:aa:bb:cc"),
         ]
@@ -53,16 +54,25 @@ async def test_scan_finds_baratza_sette() -> None:
     assert await scan(scanner, timeout=1) == [
         "00:1C:97:17:74:A2",
         "aa:bb:cc:dd:ee:ff",
+        "aa:bb:cc:dd:ee:00",
     ]
 
 
 async def test_find_acaia_devices(scanner: Mock) -> None:
-    """Scales are found with the given scanner or with a new one."""
+    """Scales are found with the given scanner."""
     assert await find_acaia_devices(scanner=scanner) == [DEVICE.address]
 
-    with patch("aioacaia.discovery.BleakScanner") as new_scanner:
-        new_scanner.return_value.__aenter__.return_value = scanner
-        assert await find_acaia_devices() == [DEVICE.address]
+
+async def test_find_acaia_devices_scans_once() -> None:
+    """Only one scan is started, some adapters refuse a second one."""
+    with patch("bleak.get_platform_scanner_backend_type") as get_backend:
+        backend = AsyncMock(seen_devices={DEVICE.address: (DEVICE, Mock())})
+        get_backend.return_value = (Mock(return_value=backend), "test")
+
+        assert await find_acaia_devices(timeout=0) == [DEVICE.address]
+
+    backend.start.assert_awaited_once()
+    backend.stop.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
