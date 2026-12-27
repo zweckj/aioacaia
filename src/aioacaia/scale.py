@@ -110,6 +110,8 @@ class AcaiaScale:
         self.connected = False
         self._timestamp_last_command: float | None = None
         self.last_disconnect_time: float | None = None
+        self._disconnected_at: float | None = None  # not affected by clock changes
+        self._connect_lock = asyncio.Lock()
 
         self._device_state: AcaiaDeviceState | None = None
         self._weight: float | None = None
@@ -190,10 +192,14 @@ class AcaiaScale:
 
     def device_disconnected_handler(
         self,
-        client: BleakClient | None = None,  # pylint: disable=unused-argument
+        client: BleakClient | None = None,
         notify: bool = True,
     ) -> None:
         """Callback for device disconnected."""
+
+        if client and self._client and client is not self._client:
+            _LOGGER.debug("Ignoring the disconnect of an earlier connection")
+            return
 
         _LOGGER.debug(
             "Scale with address %s disconnected through disconnect handler",
@@ -203,6 +209,7 @@ class AcaiaScale:
         self.connected = False
         self._client = None
         self.last_disconnect_time = time.time()
+        self._disconnected_at = time.monotonic()
         self._cancel_background_tasks()
         self._drain_queue()
         if notify and self._notify_callback:
@@ -300,12 +307,24 @@ class AcaiaScale:
     ) -> None:
         """Connect the bluetooth client."""
 
+        async with self._connect_lock:
+            await self._connect(callback, setup_tasks)
+
+    async def _connect(
+        self,
+        callback: (
+            Callable[[BleakGATTCharacteristic, bytearray], Awaitable[None] | None]
+            | None
+        ),
+        setup_tasks: bool,
+    ) -> None:
+        """Connect the bluetooth client, only one call at a time is allowed."""
         if self.connected:
             return
 
-        if self.last_disconnect_time:
+        if self._disconnected_at is not None:
             reconnect_delay = _RECONNECT_DELAY - (
-                time.time() - self.last_disconnect_time
+                time.monotonic() - self._disconnected_at
             )
         else:
             reconnect_delay = 0
@@ -319,9 +338,12 @@ class AcaiaScale:
         if isinstance(self.address_or_ble_device, str):
             if not self._scanner:
                 self._scanner = BleakScanner()
-            device = await self._scanner.find_device_by_address(
-                self.address_or_ble_device
-            )
+            try:
+                device = await self._scanner.find_device_by_address(
+                    self.address_or_ble_device
+                )
+            except BleakError as ex:
+                raise AcaiaError("Error looking up device") from ex
             if not device:
                 raise self._device_not_found()
             self.address_or_ble_device = device
